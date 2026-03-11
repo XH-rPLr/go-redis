@@ -171,80 +171,22 @@ func isEmptyValue(v reflect.Value) bool {
 }
 
 type Cmdable interface {
-	Pipeline() Pipeliner
-	Pipelined(ctx context.Context, fn func(Pipeliner) error) ([]Cmder, error)
+	// String commands
+	Get(ctx context.Context, key string) *StringCmd
+	Set(ctx context.Context, key string, value interface{}, expiration time.Duration) *StatusCmd
+	SetArgs(ctx context.Context, key string, value interface{}, a SetArgs) *StatusCmd
+	SetNX(ctx context.Context, key string, value interface{}, expiration time.Duration) *BoolCmd
+	SetXX(ctx context.Context, key string, value interface{}, expiration time.Duration) *BoolCmd
 
-	TxPipelined(ctx context.Context, fn func(Pipeliner) error) ([]Cmder, error)
-	TxPipeline() Pipeliner
-
-	Command(ctx context.Context) *CommandsInfoCmd
-	CommandList(ctx context.Context, filter *FilterBy) *StringSliceCmd
-	CommandGetKeys(ctx context.Context, commands ...interface{}) *StringSliceCmd
-	CommandGetKeysAndFlags(ctx context.Context, commands ...interface{}) *KeyFlagsCmd
-	ClientGetName(ctx context.Context) *StringCmd
-	Echo(ctx context.Context, message interface{}) *StringCmd
-	Ping(ctx context.Context) *StatusCmd
-	Quit(ctx context.Context) *StatusCmd
+	// Generic commands
+	Del(ctx context.Context, keys ...string) *IntCmd
 	Unlink(ctx context.Context, keys ...string) *IntCmd
+	Scan(ctx context.Context, cursor uint64, match string, count int64) *ScanCmd
 
-	BgRewriteAOF(ctx context.Context) *StatusCmd
-	BgSave(ctx context.Context) *StatusCmd
-	ClientKill(ctx context.Context, ipPort string) *StatusCmd
-	ClientKillByFilter(ctx context.Context, keys ...string) *IntCmd
-	ClientList(ctx context.Context) *StringCmd
-	ClientInfo(ctx context.Context) *ClientInfoCmd
-	ClientPause(ctx context.Context, dur time.Duration) *BoolCmd
-	ClientUnpause(ctx context.Context) *BoolCmd
-	ClientID(ctx context.Context) *IntCmd
-	ClientUnblock(ctx context.Context, id int64) *IntCmd
-	ClientUnblockWithError(ctx context.Context, id int64) *IntCmd
-	ClientMaintNotifications(ctx context.Context, enabled bool, endpointType string) *StatusCmd
-	ConfigGet(ctx context.Context, parameter string) *MapStringStringCmd
-	ConfigResetStat(ctx context.Context) *StatusCmd
-	ConfigSet(ctx context.Context, parameter, value string) *StatusCmd
-	ConfigRewrite(ctx context.Context) *StatusCmd
-	DBSize(ctx context.Context) *IntCmd
+	// Server commands
 	FlushAll(ctx context.Context) *StatusCmd
 	FlushAllAsync(ctx context.Context) *StatusCmd
-	FlushDB(ctx context.Context) *StatusCmd
-	FlushDBAsync(ctx context.Context) *StatusCmd
-	Info(ctx context.Context, section ...string) *StringCmd
-	LastSave(ctx context.Context) *IntCmd
-	Save(ctx context.Context) *StatusCmd
-	Shutdown(ctx context.Context) *StatusCmd
-	ShutdownSave(ctx context.Context) *StatusCmd
-	ShutdownNoSave(ctx context.Context) *StatusCmd
-	SlaveOf(ctx context.Context, host, port string) *StatusCmd
-	SlowLogGet(ctx context.Context, num int64) *SlowLogCmd
-	SlowLogLen(ctx context.Context) *IntCmd
-	SlowLogReset(ctx context.Context) *StatusCmd
-	Time(ctx context.Context) *TimeCmd
-	DebugObject(ctx context.Context, key string) *StringCmd
-	MemoryUsage(ctx context.Context, key string, samples ...int) *IntCmd
-	Latency(ctx context.Context) *LatencyCmd
-	LatencyReset(ctx context.Context, events ...interface{}) *StatusCmd
-
-	ModuleLoadex(ctx context.Context, conf *ModuleLoadexConfig) *StringCmd
-
-	ACLCmdable
-	BitMapCmdable
-	ClusterCmdable
-	GenericCmdable
-	GeoCmdable
-	HashCmdable
-	HyperLogLogCmdable
-	ListCmdable
-	ProbabilisticCmdable
-	PubSubCmdable
-	ScriptingFunctionsCmdable
-	SearchCmdable
-	SetCmdable
-	SortedSetCmdable
-	StringCmdable
-	StreamCmdable
-	TimeseriesCmdable
-	JSONCmdable
-	VectorSetCmdable
+	Ping(ctx context.Context) *StatusCmd
 }
 
 type StatefulCmdable interface {
@@ -252,7 +194,6 @@ type StatefulCmdable interface {
 	Auth(ctx context.Context, password string) *StatusCmd
 	AuthACL(ctx context.Context, username, password string) *StatusCmd
 	Select(ctx context.Context, index int) *StatusCmd
-	SwapDB(ctx context.Context, index1, index2 int) *StatusCmd
 	ClientSetName(ctx context.Context, name string) *BoolCmd
 	ClientSetInfo(ctx context.Context, info LibraryInfo) *StatusCmd
 	Hello(ctx context.Context, ver int, username, password, clientName string) *MapStringInterfaceCmd
@@ -287,28 +228,8 @@ func (c statefulCmdable) AuthACL(ctx context.Context, username, password string)
 	return cmd
 }
 
-func (c cmdable) Wait(ctx context.Context, numSlaves int, timeout time.Duration) *IntCmd {
-	cmd := NewIntCmd(ctx, "wait", numSlaves, int(timeout/time.Millisecond))
-	cmd.setReadTimeout(timeout)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) WaitAOF(ctx context.Context, numLocal, numSlaves int, timeout time.Duration) *IntCmd {
-	cmd := NewIntCmd(ctx, "waitAOF", numLocal, numSlaves, int(timeout/time.Millisecond))
-	cmd.setReadTimeout(timeout)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
 func (c statefulCmdable) Select(ctx context.Context, index int) *StatusCmd {
 	cmd := NewStatusCmd(ctx, "select", index)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c statefulCmdable) SwapDB(ctx context.Context, index1, index2 int) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "swapdb", index1, index2)
 	_ = c(ctx, cmd)
 	return cmd
 }
@@ -371,38 +292,6 @@ func (c statefulCmdable) Hello(ctx context.Context,
 	return cmd
 }
 
-//------------------------------------------------------------------------------
-
-func (c cmdable) Command(ctx context.Context) *CommandsInfoCmd {
-	cmd := NewCommandsInfoCmd(ctx, "command")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-// FilterBy is used for the `CommandList` command parameter.
-type FilterBy struct {
-	Module  string
-	ACLCat  string
-	Pattern string
-}
-
-func (c cmdable) CommandList(ctx context.Context, filter *FilterBy) *StringSliceCmd {
-	args := make([]interface{}, 0, 5)
-	args = append(args, "command", "list")
-	if filter != nil {
-		if filter.Module != "" {
-			args = append(args, "filterby", "module", filter.Module)
-		} else if filter.ACLCat != "" {
-			args = append(args, "filterby", "aclcat", filter.ACLCat)
-		} else if filter.Pattern != "" {
-			args = append(args, "filterby", "pattern", filter.Pattern)
-		}
-	}
-	cmd := NewStringSliceCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
 func (c cmdable) CommandGetKeys(ctx context.Context, commands ...interface{}) *StringSliceCmd {
 	args := make([]interface{}, 2+len(commands))
 	args[0] = "command"
@@ -413,25 +302,9 @@ func (c cmdable) CommandGetKeys(ctx context.Context, commands ...interface{}) *S
 	return cmd
 }
 
-func (c cmdable) CommandGetKeysAndFlags(ctx context.Context, commands ...interface{}) *KeyFlagsCmd {
-	args := make([]interface{}, 2+len(commands))
-	args[0] = "command"
-	args[1] = "getkeysandflags"
-	copy(args[2:], commands)
-	cmd := NewKeyFlagsCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
 // ClientGetName returns the name of the connection.
 func (c cmdable) ClientGetName(ctx context.Context) *StringCmd {
 	cmd := NewStringCmd(ctx, "client", "getname")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) Echo(ctx context.Context, message interface{}) *StringCmd {
-	cmd := NewStringCmd(ctx, "echo", message)
 	_ = c(ctx, cmd)
 	return cmd
 }
@@ -448,139 +321,6 @@ func (c cmdable) Do(ctx context.Context, args ...interface{}) *Cmd {
 	return cmd
 }
 
-// Quit closes the connection.
-//
-// Deprecated: Just close the connection instead as of Redis 7.2.0.
-func (c cmdable) Quit(_ context.Context) *StatusCmd {
-	panic("not implemented")
-}
-
-//------------------------------------------------------------------------------
-
-func (c cmdable) BgRewriteAOF(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "bgrewriteaof")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) BgSave(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "bgsave")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientKill(ctx context.Context, ipPort string) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "client", "kill", ipPort)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-// ClientKillByFilter is new style syntax, while the ClientKill is old
-//
-//	CLIENT KILL <option> [value] ... <option> [value]
-func (c cmdable) ClientKillByFilter(ctx context.Context, keys ...string) *IntCmd {
-	args := make([]interface{}, 2+len(keys))
-	args[0] = "client"
-	args[1] = "kill"
-	for i, key := range keys {
-		args[2+i] = key
-	}
-	cmd := NewIntCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientList(ctx context.Context) *StringCmd {
-	cmd := NewStringCmd(ctx, "client", "list")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientPause(ctx context.Context, dur time.Duration) *BoolCmd {
-	cmd := NewBoolCmd(ctx, "client", "pause", formatMs(ctx, dur))
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientUnpause(ctx context.Context) *BoolCmd {
-	cmd := NewBoolCmd(ctx, "client", "unpause")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientID(ctx context.Context) *IntCmd {
-	cmd := NewIntCmd(ctx, "client", "id")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientUnblock(ctx context.Context, id int64) *IntCmd {
-	cmd := NewIntCmd(ctx, "client", "unblock", id)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientUnblockWithError(ctx context.Context, id int64) *IntCmd {
-	cmd := NewIntCmd(ctx, "client", "unblock", id, "error")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ClientInfo(ctx context.Context) *ClientInfoCmd {
-	cmd := NewClientInfoCmd(ctx, "client", "info")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-// ClientMaintNotifications enables or disables maintenance notifications for maintenance upgrades.
-// When enabled, the client will receive push notifications about Redis maintenance events.
-func (c cmdable) ClientMaintNotifications(ctx context.Context, enabled bool, endpointType string) *StatusCmd {
-	args := []interface{}{"client", "maint_notifications"}
-	if enabled {
-		if endpointType == "" {
-			endpointType = "none"
-		}
-		args = append(args, "on", "moving-endpoint-type", endpointType)
-	} else {
-		args = append(args, "off")
-	}
-	cmd := NewStatusCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-// ------------------------------------------------------------------------------------------------
-
-func (c cmdable) ConfigGet(ctx context.Context, parameter string) *MapStringStringCmd {
-	cmd := NewMapStringStringCmd(ctx, "config", "get", parameter)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ConfigResetStat(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "config", "resetstat")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ConfigSet(ctx context.Context, parameter, value string) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "config", "set", parameter, value)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) ConfigRewrite(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "config", "rewrite")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) DBSize(ctx context.Context) *IntCmd {
-	cmd := NewIntCmd(ctx, "dbsize")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
 func (c cmdable) FlushAll(ctx context.Context) *StatusCmd {
 	cmd := NewStatusCmd(ctx, "flushall")
 	_ = c(ctx, cmd)
@@ -589,52 +329,6 @@ func (c cmdable) FlushAll(ctx context.Context) *StatusCmd {
 
 func (c cmdable) FlushAllAsync(ctx context.Context) *StatusCmd {
 	cmd := NewStatusCmd(ctx, "flushall", "async")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) FlushDB(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "flushdb")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) FlushDBAsync(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "flushdb", "async")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) Info(ctx context.Context, sections ...string) *StringCmd {
-	args := make([]interface{}, 1+len(sections))
-	args[0] = "info"
-	for i, section := range sections {
-		args[i+1] = section
-	}
-	cmd := NewStringCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) InfoMap(ctx context.Context, sections ...string) *InfoCmd {
-	args := make([]interface{}, 1+len(sections))
-	args[0] = "info"
-	for i, section := range sections {
-		args[i+1] = section
-	}
-	cmd := NewInfoCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) LastSave(ctx context.Context) *IntCmd {
-	cmd := NewIntCmd(ctx, "lastsave")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) Save(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "save")
 	_ = c(ctx, cmd)
 	return cmd
 }
@@ -671,127 +365,4 @@ func (c cmdable) ShutdownSave(ctx context.Context) *StatusCmd {
 
 func (c cmdable) ShutdownNoSave(ctx context.Context) *StatusCmd {
 	return c.shutdown(ctx, "nosave")
-}
-
-// SlaveOf sets a Redis server as a replica of another, or promotes it to being a master.
-//
-// Deprecated: Use ReplicaOf instead as of Redis 5.0.0.
-func (c cmdable) SlaveOf(ctx context.Context, host, port string) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "slaveof", host, port)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) SlowLogGet(ctx context.Context, num int64) *SlowLogCmd {
-	cmd := NewSlowLogCmd(context.Background(), "slowlog", "get", num)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) SlowLogLen(ctx context.Context) *IntCmd {
-	cmd := NewIntCmd(ctx, "slowlog", "len")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) SlowLogReset(ctx context.Context) *StatusCmd {
-	cmd := NewStatusCmd(ctx, "slowlog", "reset")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) Latency(ctx context.Context) *LatencyCmd {
-	cmd := NewLatencyCmd(ctx, "latency", "latest")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) LatencyReset(ctx context.Context, events ...interface{}) *StatusCmd {
-	args := make([]interface{}, 2+len(events))
-	args[0] = "latency"
-	args[1] = "reset"
-	copy(args[2:], events)
-	cmd := NewStatusCmd(ctx, args...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) Sync(_ context.Context) {
-	panic("not implemented")
-}
-
-func (c cmdable) Time(ctx context.Context) *TimeCmd {
-	cmd := NewTimeCmd(ctx, "time")
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) DebugObject(ctx context.Context, key string) *StringCmd {
-	cmd := NewStringCmd(ctx, "debug", "object", key)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-func (c cmdable) MemoryUsage(ctx context.Context, key string, samples ...int) *IntCmd {
-	args := []interface{}{"memory", "usage", key}
-	if len(samples) > 0 {
-		if len(samples) != 1 {
-			cmd := NewIntCmd(ctx)
-			cmd.SetErr(errors.New("MemoryUsage expects single sample count"))
-			return cmd
-		}
-		args = append(args, "SAMPLES", samples[0])
-	}
-	cmd := NewIntCmd(ctx, args...)
-	cmd.SetFirstKeyPos(2)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-//------------------------------------------------------------------------------
-
-// ModuleLoadexConfig struct is used to specify the arguments for the MODULE LOADEX command of redis.
-// `MODULE LOADEX path [CONFIG name value [CONFIG name value ...]] [ARGS args [args ...]]`
-type ModuleLoadexConfig struct {
-	Path string
-	Conf map[string]interface{}
-	Args []interface{}
-}
-
-func (c *ModuleLoadexConfig) toArgs() []interface{} {
-	args := make([]interface{}, 3, 3+len(c.Conf)*3+len(c.Args)*2)
-	args[0] = "MODULE"
-	args[1] = "LOADEX"
-	args[2] = c.Path
-	for k, v := range c.Conf {
-		args = append(args, "CONFIG", k, v)
-	}
-	for _, arg := range c.Args {
-		args = append(args, "ARGS", arg)
-	}
-	return args
-}
-
-// ModuleLoadex Redis `MODULE LOADEX path [CONFIG name value [CONFIG name value ...]] [ARGS args [args ...]]` command.
-func (c cmdable) ModuleLoadex(ctx context.Context, conf *ModuleLoadexConfig) *StringCmd {
-	cmd := NewStringCmd(ctx, conf.toArgs()...)
-	_ = c(ctx, cmd)
-	return cmd
-}
-
-/*
-Monitor - represents a Redis MONITOR command, allowing the user to capture
-and process all commands sent to a Redis server. This mimics the behavior of
-MONITOR in the redis-cli.
-
-Notes:
-- Using MONITOR blocks the connection to the server for itself. It needs a dedicated connection
-- The user should create a channel of type string
-- This runs concurrently in the background. Trigger via the Start and Stop functions
-See further: Redis MONITOR command: https://redis.io/commands/monitor
-*/
-func (c cmdable) Monitor(ctx context.Context, ch chan string) *MonitorCmd {
-	cmd := newMonitorCmd(ctx, ch)
-	_ = c(ctx, cmd)
-	return cmd
 }
